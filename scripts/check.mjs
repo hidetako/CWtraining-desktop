@@ -61,7 +61,9 @@ ok('設定タブに Windows 版の欄が出る', card.hidden === false, JSON.str
 ok('欄に exe の版と Web 版の commit が出る', card.version.includes(`版 ${appVersion}`) && /Web 版の取り込み: [0-9a-f]{7}/.test(card.version), card.version);
 await page.locator('#desktop-card').scrollIntoViewIfNeeded();
 await page.click('#btn-desktop-update');
-if (packaged) {
+if (packaged && process.platform !== 'win32') {
+  console.log('（更新の確認は Windows でだけ見る。Linux の更新部品は AppImage 以外では動かない）');
+} else if (packaged) {
   // 組み立てた物は本当に GitHub を見に行く。結果（最新・新しい版あり・失敗）が欄に出ればよい
   await page.waitForFunction(() => !/^$|確認しています/.test(document.querySelector('#desktop-update-status').textContent), null, { timeout: 30000 }).catch(() => {});
   const st = await page.textContent('#desktop-update-status');
