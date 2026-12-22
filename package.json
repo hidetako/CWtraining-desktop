@@ -17,7 +17,8 @@
     "start": "electron .",
     "pack": "electron-builder --dir",
     "dist": "electron-builder --win --publish never",
-    "check": "node scripts/check.mjs"
+    "check": "node scripts/check.mjs",
+    "check:log": "node scripts/check-log.mjs"
   },
   "build": {
     "appId": "jp.jk0ass.cwtraining",
@@ -56,7 +57,13 @@
       ],
       "icon": "build/icon.png",
       "executableName": "CWtraining",
-      "artifactName": "CWtraining-${version}-${arch}.${ext}"
+      "artifactName": "CWtraining-${version}-${arch}.${ext}",
+      "signtoolOptions": {
+        "sign": "./scripts/sign.cjs",
+        "signingHashAlgorithms": [
+          "sha256"
+        ]
+      }
     },
     "nsis": {
       "oneClick": false,

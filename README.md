@@ -16,8 +16,8 @@
 | `CWtraining-Setup-x.y.z.exe` | インストーラー。実行するとスタートメニューとデスクトップに「CW 交信トレーニング」が入ります。アンインストールは Windows の「アプリ」から |
 | `CWtraining-Portable-x.y.z.exe` | インストール不要。USB メモリーなどに置いてそのまま実行できます |
 
-初回は Windows の SmartScreen に「WindowsによってPCが保護されました」と出ます
-（コード署名をしていないため）。**「詳細情報」→「実行」**で進めてください。
+本体とインストーラーには発行元の電子署名が付いています（v1.2.2 までは署名なし）。
+ファイルを右クリック →「プロパティ」→「デジタル署名」で確かめられます。
 
 ### 動作に必要なもの
 
@@ -51,7 +51,9 @@ Web 版の commit が出ます。そこの「最新版に更新する」でい�
 - **Portable 版**: exe が自分を書き換えられないため、新しい版の案内とダウンロードページへの
   ボタンだけ出します。新しい exe に置き換えてください（設定と記録は `%APPDATA%\CWtraining` にあるので残ります）
 - 起動時の確認は、欄の「起動時に更新を確認する」（またはヘルプメニューの同名の項目）で止められます
-- 確認の記録は `%APPDATA%\CWtraining\update.log` に残ります
+- 確認の記録は `%APPDATA%\CWtraining\update.log` に残ります（このパソコンの中だけ。外には送りません）。
+  API キー・トークン・通信ヘッダー・URL の `?` 以降・メールアドレス・Windows のユーザー名は伏せて書き、
+  256 KB × 2 本まで、90 日で消えます
 
 ## 組み立て方（開発者向け）
 
@@ -74,13 +76,21 @@ npm run dist             # dist/ に Setup と Portable の exe を作る（Wind
 
 1. Web 版（CWtraining）の main に出したい内容が入っていることを確かめる
 2. `package.json` の `version` を上げて commit し、main に push する
-3. GitHub Actions（`.github/workflows/build.yml`）が Windows で組み立て、`v<version>` のタグを打って、
-   Releases に `CWtraining-Setup-<version>.exe` と `CWtraining-Portable-<version>.exe` を添付します
+3. GitHub Actions（`.github/workflows/build.yml`）が Windows で組み立て、署名し、署名・ハッシュ値・
+   インストール・起動・アンインストールを確かめてから、`v<version>` の Release を**下書き**で作ります
+4. 下書きの exe を確かめ、Releases の画面で「Publish release」を押すと公開されます
+   （このときタグが打たれ、使っている人の自動更新にも届きます）
 
-version を上げずに main へ push したときは、Release は作らず Artifacts に exe と起動確認の
-画面写真が置かれます（14 日間）。タグを手で打って push しても（`git tag v1.0.1 && git push origin v1.0.1`）、
-Actions の「Run workflow」で「Release を作る」にチェックを入れても、同じく Release ができます。
-「Run workflow」では取り込む Web 版の枝やタグも選べます。
+version を上げずに main へ push したときは、下書きも作らず Artifacts に exe と起動確認の
+画面写真が置かれます（7 日間）。「Run workflow」では取り込む Web 版の枝やタグも選べますが、
+`main` 以外を選ぶと署名は付きません。Pull Request でも署名せずに組み立てと検査だけを行います。
+
+### 電子署名
+
+Azure Artifact Signing を使い、GitHub の `signing` 環境で動く処理だけが署名します。証明書や鍵は
+このリポジトリにも GitHub Secrets にもありません。署名するのは `CWtraining*.exe`
+（本体・Setup・Portable・アンインストーラー）だけで、同梱される `elevate.exe` や Electron の DLL など
+他者のソフトには付けません（`scripts/sign.cjs`）。手元での `npm run dist` は署名なしです。
 
 ## 仕組み
 

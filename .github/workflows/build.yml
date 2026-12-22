@@ -1,5 +1,10 @@
 # Windows 用のインストーラーを組み立てる。
 #
+# 本体とインストーラーに発行元の電子署名を付ける（Azure Artifact Signing）。署名できるのは
+# signing 環境で動く処理だけ。Pull Request と、Web 版の main 以外を取り込んだときは署名しない。
+# Release は下書きで作る。中身を確かめてから、Releases の画面で「Publish release」を押すと公開され、
+# 自動更新にも流れる（署名が正しくないときは、下書きも作らずに止まる）
+#
 # 版の出し方は 3 つ。どれも、その時点の Web 版（CWtraining の main）を取り込んで組み立てる
 # - main に push する: package.json の version のタグ（v1.2.3）がまだ無ければ、
 #   タグを打って GitHub Release に exe を添付する。既にあれば Artifacts に置くだけ
@@ -13,6 +18,7 @@ on:
   push:
     branches: ['main']
     tags: ['v*']
+  pull_request:
   workflow_dispatch:
     inputs:
       app_ref:
@@ -20,18 +26,24 @@ on:
         default: 'main'
         required: true
       release:
-        description: 'Release を作る（package.json の version でタグを打ち、exe を添付）'
+        description: 'Release の下書きを作る（main からだけ。package.json の version でタグを打ち、exe を添付）'
         type: boolean
         default: false
 
 permissions:
   contents: write
+  id-token: write # 署名用の Azure ログイン（OIDC）
 
 jobs:
   windows:
     runs-on: windows-latest
+    environment: ${{ github.event_name != 'pull_request' && (github.event.inputs.app_ref || 'main') == 'main' && 'signing' || '' }}
+    env:
+      DO_SIGN: ${{ github.event_name != 'pull_request' && (github.event.inputs.app_ref || 'main') == 'main' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false # 依存パッケージの処理から書き込み用トークンを読めないように
 
       - uses: actions/setup-node@v4
         with:
@@ -39,6 +51,9 @@ jobs:
           cache: npm
 
       - run: npm ci
+
+      - name: 記録の伏せ方と署名対象の検査
+        run: npm run check:log
 
       - name: 版の番号と、Release を作るかどうか
         id: ver
@@ -55,6 +70,9 @@ jobs:
           if [[ "$REF" == refs/tags/v* ]]; then
             tag="$REF_NAME"; release=true
           elif [[ "$EVENT" == workflow_dispatch && "$WANT_RELEASE" == true ]]; then
+            if [[ "$REF" != refs/heads/main || "$DO_SIGN" != true ]]; then
+              echo "::error::Release は main から、Web 版の main を取り込んだときだけ作れます"; exit 1
+            fi
             release=true
           elif [[ "$EVENT" == push && "$REF" == refs/heads/main ]]; then
             if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1; then
@@ -80,8 +98,38 @@ jobs:
           mkdir shots
           npm run check
 
+      # ---- 発行元の署名（Azure Artifact Signing）----
+      - uses: actions/setup-dotnet@v4
+        if: env.DO_SIGN == 'true'
+        with:
+          dotnet-version: '10.0.x'
+      - name: Azure にログイン（署名用）
+        if: env.DO_SIGN == 'true'
+        uses: azure/login@v2
+        with:
+          # どれも登録の番号で、鍵ではない
+          client-id: 7d21baee-e240-4f02-9100-036b0955a037
+          tenant-id: 22bc728f-532a-4e97-bd16-5c05de6ebdeb
+          subscription-id: 9c006eb8-16ad-45bd-94d2-290ef794c654
+      - name: 署名の道具をそろえる
+        if: env.DO_SIGN == 'true'
+        shell: pwsh
+        run: ./.github/scripts/signing-setup.ps1
+
+      # 本体 → アンインストーラー → Setup / Portable の順に scripts/sign.cjs が署名し、
+      # latest.yml のハッシュ値は署名のあとに作られる
       - name: インストーラーを組み立てる
         run: npm run dist
+
+      - name: 署名とハッシュ値を確かめる
+        shell: pwsh
+        run: ./scripts/verify-dist.ps1 -RequireSigned:($env:DO_SIGN -eq 'true')
+
+      - name: インストール・起動・アンインストールを確かめる
+        shell: pwsh
+        env:
+          SHOTS: shots
+        run: ./scripts/install-test.ps1 -RequireSigned:($env:DO_SIGN -eq 'true')
 
       - name: 組み立てた物の一覧と Release の説明文
         shell: bash
@@ -98,7 +146,7 @@ jobs:
               "| `CWtraining-Setup-*.exe` | インストーラー。スタートメニューとデスクトップに「CW 交信トレーニング」が入ります |",
               "| `CWtraining-Portable-*.exe` | インストール不要。そのまま実行できます |",
               "",
-              "初回は SmartScreen の警告が出ます（コード署名なし）。「詳細情報」→「実行」で進めてください。",
+              "発行元の電子署名が付いています（ファイルのプロパティ →「デジタル署名」で確認できます）。",
               short ? `\n取り込んだ Web 版: https://github.com/hidetako/CWtraining/commit/${v.commit}` : "",
             ];
             require("fs").writeFileSync("release-notes.md", lines.join("\n") + "\n");
@@ -114,9 +162,15 @@ jobs:
             dist/*.blockmap
             app/VERSION.json
             shots/*.png
-          retention-days: 14
+          retention-days: 7
 
-      - name: Release に添付する
+      # 組み立てから公開までの間に中身が変わっていないことも含め、直前にもう一度確かめる
+      - name: 公開の直前に署名を確かめる
+        if: steps.ver.outputs.release == 'true'
+        shell: pwsh
+        run: ./scripts/verify-dist.ps1 -RequireSigned
+
+      - name: Release の下書きに添付する
         if: steps.ver.outputs.release == 'true'
         uses: softprops/action-gh-release@v2
         with:
@@ -127,5 +181,6 @@ jobs:
             dist/*.exe
             dist/latest.yml
             dist/*.blockmap
+          draft: true
           generate_release_notes: true
           body_path: release-notes.md
