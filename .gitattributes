@@ -1,0 +1,2 @@
+# 署名の道具は、お手本と 1 バイトも変えない（UTF-8 BOM 付き。改行も変換しない）
+.github/scripts/*.ps1 -text

@@ -14,6 +14,7 @@ const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const path = require('node:path');
 const { isNewer } = require('./version');
+const { createLog, redact } = require('./safelog');
 
 /** 画面（設定タブの欄）へ流す状態。'status' で { state, version, percent, url, message } */
 const events = new EventEmitter();
@@ -31,10 +32,14 @@ const LATEST_API = process.env.CW_UPDATE_API || `https://api.github.com/repos/${
 const TEST_MODE = process.env.CW_UPDATE_TEST || '';
 const REPORT_FILE = process.env.CW_UPDATE_REPORT || '';
 
-/** 自動更新の記録。userData/update.log に残す（困ったときに見る用） */
+/** 自動更新の記録。userData/update.log に、秘密や個人名を伏せて残す（src/safelog.js） */
+let logFile = null;
 function log(...parts) {
-  const line = `${new Date().toISOString()} ${parts.map((p) => (p instanceof Error ? p.stack || p.message : String(p))).join(' ')}\n`;
-  try { fs.appendFileSync(path.join(app.getPath('userData'), 'update.log'), line); } catch { /* 書けなくても進む */ }
+  if (!logFile) {
+    logFile = createLog(path.join(app.getPath('userData'), 'update.log'));
+    logFile.clean();
+  }
+  logFile.write(...parts);
 }
 
 /** 検査のときはダイアログの代わりに結果をファイルへ */
@@ -78,7 +83,7 @@ async function checkPortable({ manual, silent }) {
     latest = await fetchLatestVersion();
   } catch (e) {
     log('portable check failed', e);
-    emit({ state: 'error', message: e.message });
+    emit({ state: 'error', message: redact(e.message) });
     if (report('error', { message: e.message })) return;
     if (manual && !silent) {
       await dialog.showMessageBox({ type: 'warning', title: '更新の確認', message: '更新の確認に失敗しました。', detail: 'ネットに接続していないか、GitHub に届きません。しばらくしてからもう一度試してください。' });
@@ -136,7 +141,7 @@ function getUpdater() {
   });
   autoUpdater.on('error', async (err) => {
     log('updater error', err);
-    emit({ state: 'error', message: String(err?.message || err) });
+    emit({ state: 'error', message: redact(err?.message || err) });
     if (manualCheck && !silentCheck) {
       await dialog.showMessageBox({ type: 'warning', title: '更新の確認', message: '更新の確認に失敗しました。', detail: 'ネットに接続していないか、GitHub に届きません。しばらくしてからもう一度試してください。' });
     }
@@ -193,10 +198,10 @@ async function checkInstalled({ manual, silent }) {
     await getUpdater().checkForUpdates();
   } catch (e) {
     log('checkForUpdates threw', e);
-    emit({ state: 'error', message: String(e.message || e) });
+    emit({ state: 'error', message: redact(e.message || e) });
     if (manual && !silent) {
       manualCheck = false;
-      await dialog.showMessageBox({ type: 'warning', title: '更新の確認', message: '更新の確認に失敗しました。', detail: String(e.message || e) });
+      await dialog.showMessageBox({ type: 'warning', title: '更新の確認', message: '更新の確認に失敗しました。', detail: redact(e.message || e) });
     }
   }
 }

@@ -61,8 +61,15 @@ ok('設定タブに Windows 版の欄が出る', card.hidden === false, JSON.str
 ok('欄に exe の版と Web 版の commit が出る', card.version.includes(`版 ${appVersion}`) && /Web 版の取り込み: [0-9a-f]{7}/.test(card.version), card.version);
 await page.locator('#desktop-card').scrollIntoViewIfNeeded();
 await page.click('#btn-desktop-update');
-await page.waitForTimeout(600);
-ok('開発中の起動では「確認しません」と欄に出る', /開発中/.test(await page.textContent('#desktop-update-status')), await page.textContent('#desktop-update-status'));
+if (packaged) {
+  // 組み立てた物は本当に GitHub を見に行く。結果（最新・新しい版あり・失敗）が欄に出ればよい
+  await page.waitForFunction(() => !/^$|確認しています/.test(document.querySelector('#desktop-update-status').textContent), null, { timeout: 30000 }).catch(() => {});
+  const st = await page.textContent('#desktop-update-status');
+  ok('更新の確認の結果が欄に出る', !!st && !/確認しています/.test(st), st);
+} else {
+  await page.waitForTimeout(600);
+  ok('開発中の起動では「確認しません」と欄に出る', /開発中/.test(await page.textContent('#desktop-update-status')), await page.textContent('#desktop-update-status'));
+}
 await page.fill('#set-callsign', 'JA9TEST');
 await page.dispatchEvent('#set-callsign', 'change');
 await page.waitForTimeout(300);
